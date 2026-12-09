@@ -5,6 +5,7 @@ import * as notificacionesService from "../services/notificacionesService.js";
 import { filtrosActividad, filtrosNotificacion } from "../validations/tareasValidation.js";
 import { idDeRuta } from "../utils/validador.js";
 import { env } from "../config/env.js";
+import { EXTENSIONES_DE_ADJUNTO, MAXIMO_POR_ENVIO } from "../utils/adjuntos.js";
 
 // Catálogos que usa el front para armar selects, columnas del tablero y chips.
 export const obtenerCatalogos = async (req, res) => {
@@ -19,6 +20,8 @@ export const obtenerCatalogos = async (req, res) => {
   const configuracion = {
     dias_aviso_vencimiento: env.diasAvisoVencimiento,
     dias_finalizadas_en_tablero: env.diasFinalizadasEnTablero,
+    // Reglas de los adjuntos, para que el front avise antes de subir lo que el back igual rechazaría.
+    adjuntos: { max_mb: env.adjuntos.maxMb, extensiones: EXTENSIONES_DE_ADJUNTO, maximo_por_envio: MAXIMO_POR_ENVIO },
   };
   res.json({ tiposUsuario, estadosProyecto, estadosTarea, prioridades, tiposActualizacion, configuracion });
 };

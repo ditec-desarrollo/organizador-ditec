@@ -32,6 +32,9 @@ erDiagram
   usuario ||--o{ tarea_comentario : "escribe"
   tarea_comentario ||--o{ tarea_comentario_mencion : "menciona"
   usuario ||--o{ tarea_comentario_mencion : "es mencionado"
+  tarea ||--o{ tarea_adjunto : "archivos"
+  tarea_comentario ||--o{ tarea_adjunto : "adjunta"
+  usuario ||--o{ tarea_adjunto : "sube"
   usuario ||--o{ notificacion : "recibe"
   tipo_notificacion ||--o{ notificacion : "tipo"
   tarea ||--o{ notificacion : "refiere"
@@ -162,6 +165,19 @@ erDiagram
     int id_usuario FK
     datetime fecha_alta
   }
+  tarea_adjunto {
+    int id_tarea_adjunto PK
+    int id_tarea FK
+    int id_tarea_comentario FK "opcional"
+    int id_usuario FK "quién lo subió"
+    varchar nombre_original
+    varchar nombre_guardado UK "nombre en disco"
+    varchar tipo_mime
+    int tamano "bytes"
+    tinyint habilita
+    datetime fecha_alta
+    datetime fecha_modificacion
+  }
   tipo_notificacion {
     int id_tnotificacion PK
     varchar nombre_tnotificacion UK
@@ -245,7 +261,7 @@ Tienen ids fijos porque el código los usa como constantes ([`back/utils/constan
 | `estado_tarea` | 1 Pendiente, 2 En progreso, 3 En revisión, 4 Bloqueada, 5 Finalizada | `orden` es el orden de las columnas del tablero. `es_final = 1` marca que la tarea está terminada. |
 | `prioridad` | 1 Baja, 2 Media, 3 Alta, 4 Urgente | `orden`: mayor es más urgente. |
 | `tipo_actualizacion` | 1 Avance, 2 Novedad, 3 Dificultad o bloqueo, 4 Cambio de estado | El 4 lo registra el tablero al mover una tarjeta. |
-| `tipo_notificacion` | 1 Tarea asignada, 2 Tarea modificada, 3 Nuevo comentario, 4 Próxima a vencer, 5 Cambio de fecha de entrega, 6 Avance registrado, 7 Mención en un comentario | |
+| `tipo_notificacion` | 1 Tarea asignada, 2 Tarea modificada, 3 Nuevo comentario, 4 Próxima a vencer, 5 Cambio de fecha de entrega, 6 Avance registrado, 7 Mención en un comentario, 8 Archivo adjunto | |
 
 ### `usuario`
 
@@ -317,6 +333,16 @@ Conversación de la tarea. `habilita = 0` cuando su autor (o un administrador) l
 
 A quién se etiquetó (`@Nombre Apellido`) en cada comentario. Clave única `(id_tarea_comentario, id_usuario)`. Solo se guarda una mención si el nombre del usuario figura de verdad en el texto. El etiquetado recibe una notificación y, si no era integrante del proyecto, se lo suma.
 
+### `tarea_adjunto`
+
+Archivos adjuntos de las tareas (migración `005`). En la base van los datos del archivo; el archivo en sí está en disco, en `<ADJUNTOS_DIR>/<id_tarea>/<nombre_guardado>`.
+
+- `nombre_original` es el nombre con el que se subió: solo se muestra, nunca forma parte de una ruta.
+- `nombre_guardado` es el nombre en disco, generado al azar por el back (32 caracteres hexadecimales + extensión). Es clave única y no sale por la API.
+- `tipo_mime` lo decide el back según el contenido del archivo, no lo que declaró el navegador.
+- `id_tarea_comentario` tiene valor cuando el archivo se adjuntó dentro de un comentario; `NULL` si se subió desde la solapa Archivos.
+- Al eliminarlo queda `habilita = 0` (se conserva quién subió qué) y el archivo se borra del disco.
+
 ### `notificacion`
 
 Una fila por destinatario. `id_usuario_origen` es quién la provocó (`NULL` = el sistema). `fecha_referencia` guarda el vencimiento que se avisó, para no repetir el aviso de "próxima a vencer" salvo que la fecha cambie.
@@ -352,6 +378,8 @@ La crea y mantiene el runner: anota qué archivos de `back/migrations` ya se apl
 | `tarea` – `usuario` (responsables) | muchos a muchos | Tabla `tarea_responsable`. |
 | `tarea_comentario` – `usuario` (menciones) | muchos a muchos | Tabla `tarea_comentario_mencion`. |
 | `tarea` – `tarea_actualizacion` / `tarea_comentario` | uno a muchos | `id_tarea`. |
+| `tarea` – `tarea_adjunto` | uno a muchos | `tarea_adjunto.id_tarea`. |
+| `tarea_comentario` – `tarea_adjunto` | uno a muchos, opcional | `tarea_adjunto.id_tarea_comentario` (`NULL` si no se adjuntó en un comentario). |
 | `usuario` – `notificacion` | uno a muchos | `notificacion.id_usuario` (destinatario). |
 
 Todas las claves foráneas son `RESTRICT` (el valor por defecto): como nada se borra físicamente, no hay cascadas.
@@ -374,6 +402,7 @@ Además de las claves primarias y únicas:
 | `registro_actividad (fecha_alta)`, `(id_proyecto, fecha_alta)`, `(id_tarea, fecha_alta)` | Actividad reciente. |
 | `proyecto_repositorio (id_proyecto, habilita)`, `usuario_alias_git (id_usuario, habilita)` | Repositorios de un proyecto y alias de un usuario. |
 | `commit_recibido (resultado, fecha_alta)` | Commits pendientes. |
+| `tarea_adjunto (id_tarea, habilita)` y `(id_tarea_comentario)` | Archivos de una tarea (y su contador en las tarjetas) y de un comentario. |
 
 ## Decisiones de modelado
 

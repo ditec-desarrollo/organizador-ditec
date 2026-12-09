@@ -33,9 +33,9 @@ back/
 ├─ validations/        validación de body y query de cada recurso
 ├─ services/           reglas de negocio y permisos
 ├─ repositories/       todo el SQL
-├─ middlewares/        auth, verifyRole, claveDeIntegracion, manejoErrores
+├─ middlewares/        auth, verifyRole, claveDeIntegracion, recibirArchivos, manejoErrores
 ├─ jobs/               avisosDeVencimiento.js
-├─ utils/              constantes, customError, validador
+├─ utils/              constantes, customError, validador, adjuntos
 ├─ migrations/         esquema versionado + migrar.js
 ├─ scripts/            crearUsuario.js
 └─ test/               pruebas (node --test)
@@ -60,6 +60,8 @@ Puntos a tener en cuenta:
 - **Conexiones.** Un único pool (`config/dbOrganizador.js`). Los nombres siguen los de la casa: `conectarDBOrganizador`, `liberarConexion`.
 - **Integración con git.** `POST /integraciones/commits` es la única ruta que escribe sin un usuario en sesión: la llama el hook de Claude Code ([`integraciones/claude-code`](../integraciones/claude-code/README.md)) con una clave (`INTEGRACION_API_KEY`) en vez del token. [`services/integracionesService.js`](../back/services/integracionesService.js) decide a qué proyecto y a qué usuario corresponde el commit y crea la tarea a nombre de esa persona con las mismas funciones que usa la pantalla (`insertarTarea`, `aplicarSeguimiento`), así que queda con su bitácora e historial como cualquier otra. Anotar el commit y crear la tarea van en una sola transacción.
 
+- **Archivos adjuntos.** Los archivos de las tareas se guardan en disco, en `<ADJUNTOS_DIR>/<id_tarea>/<nombre al azar>.<ext>`, y sus datos en la tabla `tarea_adjunto`. La ruta de subida verifica primero el permiso y recién después recibe los archivos ([`middlewares/recibirArchivos.js`](../back/middlewares/recibirArchivos.js), con `multer` en memoria); [`utils/adjuntos.js`](../back/utils/adjuntos.js) decide qué tipos pasan y arma las rutas. Se escribe primero en disco y después en la base: si la base falla, se borra lo escrito ([`services/adjuntosService.js`](../back/services/adjuntosService.js)).
+
 ### Seguridad
 
 | Tema | Cómo se resuelve |
@@ -72,6 +74,7 @@ Puntos a tener en cuenta:
 | Validación | Todo body y query pasa por `validations/` antes de llegar al service. |
 | CORS | Solo los orígenes de `CORS_ORIGENES`. Si está vacío, solo `localhost`. |
 | Cabeceras | `helmet`. |
+| Archivos adjuntos | Solo imágenes y PDF: se valida la extensión y el contenido (los primeros bytes), con tope de tamaño y de cantidad por envío. El nombre en disco es al azar; el nombre original nunca forma parte de una ruta. No hay carpeta pública: cada descarga pasa por el back, que exige el token y verifica que el usuario sea integrante del proyecto. El tipo con el que se sirve sale de una lista fija y va con `nosniff`. |
 | Credenciales | Solo en `.env`, que no se sube al repo. `config/env.js` corta el arranque si falta alguna. |
 | Errores | Un error inesperado responde un mensaje genérico; el detalle queda en el log. |
 
@@ -85,18 +88,19 @@ front/src/
 ├─ layouts/            LayoutPrincipal
 ├─ routes/             PrivateRoute
 ├─ context/            sesión (UserContext) y datos compartidos (ProveedorDatos)
-├─ hooks/              useConsulta, useTareas, useFiltrosTareas, useNotificaciones…
+├─ hooks/              useConsulta, useTareas, useFiltrosTareas, useNotificaciones, useArchivoAdjunto…
 ├─ services/           api.js: todas las llamadas a la API
 ├─ pages/              una por pantalla
 ├─ components/         por funcionalidad: proyectos, tareas, tablero, notificaciones, usuarios, ui
 ├─ config/             axios.js
-└─ utils/              fechas, permisos, estados, avisos, opciones
+└─ utils/              fechas, permisos, estados, avisos, opciones, adjuntos
 ```
 
 - **Diseño.** Estilo "Ciudad Digital" del repo UX-UI. `theme/`, `styles/ciudadDigital.css`, `common/` y `components/Esqueletos/` son las plantillas de ese repo; lo único adaptado es `marca.js` (marca y menú) y una prop `acciones` en `NavBar.jsx` para la campana. Los estilos propios están en `styles/organizador.css` y solo usan los tokens `--cd-*`, así que todo responde al modo claro y oscuro.
 - **Datos.** Cada pantalla pide sus datos con `useConsulta`, que resuelve carga, error y recarga. Cuando algo cambia (se movió una tarjeta, se guardó un formulario) se llama a `refrescar()` y todas las consultas en pantalla se vuelven a pedir.
-- **Detalle de tarea.** Se abre con `?tarea=<id>` en la URL, así funciona desde cualquier pantalla y el link se puede compartir. Con `&solapa=comentarios` (o `historial`) se abre directamente en esa solapa: así lo hacen las notificaciones y el botón del mail de mención.
+- **Detalle de tarea.** Se abre con `?tarea=<id>` en la URL, así funciona desde cualquier pantalla y el link se puede compartir. Con `&solapa=comentarios` (o `historial`, o `archivos`) se abre directamente en esa solapa: así lo hacen las notificaciones (las de un archivo adjunto abren en Archivos) y el botón del mail de mención.
 - **Tablero e historial.** El tablero pide las tareas con `tablero=1`: el back no devuelve las finalizadas hace más de `DIAS_FINALIZADAS_EN_TABLERO` días (7 por defecto). Es solo un filtro: la tarea no cambia de estado ni se archiva, y se sigue viendo en la lista de Tareas y en la pantalla Historial, que muestra todas las finalizadas con filtros por proyecto, persona y mes.
+- **Archivos adjuntos.** Los archivos se piden con el token, y una etiqueta `<img>` o un enlace común no lo mandan. Por eso `useArchivoAdjunto` los baja con axios y los muestra desde una URL temporal del navegador (el mismo recurso que usa Movilidad). Antes de subir, el front revisa tipo y tamaño con las reglas que el back manda en `GET /catalogos`.
 - **Arrastrar y soltar.** `@hello-pangea/dnd`. Al soltar una tarjeta se actualiza la pantalla al instante y se guarda en la base; si el back lo rechaza, la tarjeta vuelve a su lugar y se muestra el motivo.
 - **Validación.** Los formularios validan antes de enviar con las mismas reglas que el back, y muestran en cada campo los errores que el back devuelva.
 
@@ -113,6 +117,7 @@ front/src/
 | Validador propio (`utils/validador.js`) | `express-validator` | Son ~100 líneas, sin dependencia nueva, y devuelve los errores por campo que el front necesita. |
 | `@hello-pangea/dnd` | `@dnd-kit` | Está hecha para listas y tableros tipo Kanban y trae accesibilidad por teclado. Ninguna app de la casa tenía drag and drop. |
 | Notificaciones por consulta periódica | WebSockets | El front pregunta una vez por minuto cuántas hay sin leer. Alcanza para este uso y no suma infraestructura. |
+| Adjuntos en disco, servidos por la API | Carpeta pública servida por el servidor web, como en otros backs; o guardarlos en la base | Así cada descarga pasa por los mismos permisos que la tarea. En la base solo van los datos del archivo, para no agrandarla ni encarecer los respaldos. |
 | Commits por hook de Claude Code + API | Insertar directo en la base desde cada máquina; o un webhook de GitHub | Por la API la tarea se crea con su orden, responsables, bitácora y avisos, y las credenciales de MySQL no salen del servidor. El hook avisa en el momento del commit y solo los que hace Claude Code, que es lo que se pidió; un webhook de la organización de GitHub podría llamar a la misma ruta si más adelante se quieren todos los pushes. |
 | Tarea finalizada por cada commit | Tarea pendiente o en progreso | Un commit describe trabajo ya hecho. Así no ensucia el tablero: se ve unos días en la columna Finalizada y después queda en el Historial. Para sumar avances a una tarea existente, el mensaje la nombra (`tarea #12`). |
 
@@ -123,6 +128,7 @@ front/src/
 | Back | `https://estadisticas.smt.gob.ar:5066` | En `back/.env`: `PORT = 5066`, `HTTPS_KEY` y `HTTPS_CERT` con las rutas de la clave y el certificado, y `CORS_ORIGENES` con la URL desde la que se sirve el front. |
 | Front | Archivos estáticos de `front/dist` | `front/.env.production` define `VITE_APP_RUTA_BACK = https://estadisticas.smt.gob.ar:5066`. Se genera con `npm run build`. |
 
+- Los archivos adjuntos se guardan en la carpeta de `ADJUNTOS_DIR` (en `back/.env`). En producción tiene que estar fuera del repo, para que una actualización del código no la pise, y el usuario con el que corre el servicio tiene que poder escribir ahí. Hay que incluirla en los respaldos: la base guarda solo los datos de cada archivo.
 - El back sirve HTTPS por sí mismo cuando `HTTPS_KEY` y `HTTPS_CERT` están completas; sin ellas sirve HTTP (desarrollo). No hay que comentar ni descomentar código.
 - La URL del back queda escrita dentro del build: si cambia, hay que volver a generar `dist`.
 - El build usa rutas relativas y la app navega con `#`, así que `dist` se puede publicar en cualquier carpeta sin configurar el servidor web.

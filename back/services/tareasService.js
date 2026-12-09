@@ -6,6 +6,8 @@ import * as catalogosRepository from "../repositories/catalogosRepository.js";
 import * as actividadRepository from "../repositories/actividadRepository.js";
 import { notificar } from "./notificacionesService.js";
 import { enviarEmailsDeMencion } from "./emailService.js";
+import { borrarArchivosDe, deshabilitarDeComentario, exigirAdjuntosParaComentario } from "./adjuntosService.js";
+import { vincularAComentario } from "../repositories/adjuntosRepository.js";
 import { accesoATarea, exigirGestionDeProyecto, exigirProyectoActivo, exigirTareaActiva } from "./permisosService.js";
 import { conflicto, datosInvalidos, noAutorizado, noEncontrado } from "../utils/customError.js";
 import { ACCIONES, ESTADOS_TAREA, TIPOS_ACTUALIZACION, TIPOS_NOTIFICACION, esAdmin } from "../utils/constantes.js";
@@ -336,15 +338,18 @@ const resolverMenciones = async (comentario, ids_mencionados) => {
 
 // Puede comentar cualquier integrante del proyecto. Con @ se etiqueta a cualquier usuario:
 // recibe una notificación (y un mail, si EMAIL_ACTIVO) y, si no era integrante del proyecto, se lo suma para que pueda ver la tarea.
-export const agregarComentario = async (usuario, id_tarea, { comentario, ids_mencionados }) => {
+// `ids_adjuntos`: archivos que el formulario ya subió a la tarea y que quedan como parte de este comentario.
+export const agregarComentario = async (usuario, id_tarea, { comentario, ids_mencionados, ids_adjuntos = [] }) => {
   const { tarea, proyecto } = await accesoATarea(usuario, id_tarea);
   exigirProyectoActivo(proyecto);
   exigirTareaActiva(tarea);
+  await exigirAdjuntosParaComentario(usuario, id_tarea, ids_adjuntos);
   const mencionados = await resolverMenciones(comentario, ids_mencionados);
   const idsMencionados = mencionados.map((u) => u.id_usuario);
 
   await enTransaccion(async (connection) => {
     const id_tarea_comentario = await tareasRepository.insertarComentario({ id_tarea, id_usuario: usuario.id_usuario, comentario }, connection);
+    if (ids_adjuntos.length > 0) await vincularAComentario(ids_adjuntos, id_tarea_comentario, connection);
 
     if (mencionados.length > 0) {
       await tareasRepository.insertarMenciones(id_tarea_comentario, idsMencionados, connection);
@@ -415,6 +420,7 @@ export const agregarComentario = async (usuario, id_tarea, { comentario, ids_men
 };
 
 // Solo quien lo escribió o un administrador. Es borrado lógico (habilita = 0).
+// Con el comentario se van sus archivos adjuntos: las filas quedan deshabilitadas y los archivos se borran del disco.
 export const eliminarComentario = async (usuario, id_tarea, id_tarea_comentario) => {
   await accesoATarea(usuario, id_tarea);
   const comentario = await tareasRepository.obtenerComentario(id_tarea_comentario);
@@ -422,6 +428,10 @@ export const eliminarComentario = async (usuario, id_tarea, id_tarea_comentario)
   if (comentario.id_usuario !== usuario.id_usuario && !esAdmin(usuario)) {
     throw noAutorizado("Solo podés eliminar tus propios comentarios");
   }
-  await tareasRepository.deshabilitarComentario(id_tarea_comentario);
+  const adjuntos = await enTransaccion(async (connection) => {
+    await tareasRepository.deshabilitarComentario(id_tarea_comentario, connection);
+    return deshabilitarDeComentario(id_tarea_comentario, connection);
+  });
+  await borrarArchivosDe(adjuntos);
   return tareasRepository.listarComentarios(id_tarea);
 };

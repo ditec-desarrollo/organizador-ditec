@@ -8,6 +8,9 @@ dist-ssr
 .env.*
 !.env.example
 
+# Archivos adjuntos que se suben en desarrollo (ADJUNTOS_DIR por defecto)
+back/almacenamiento
+
 # Logs
 logs
 *.log

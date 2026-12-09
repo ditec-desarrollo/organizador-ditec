@@ -1,6 +1,7 @@
 import { consultar, TABLA_PERSONA } from "../config/dbOrganizador.js";
 import { filtroProyectosVisibles, limite } from "./visibilidad.js";
 import { nombreCompleto } from "./usuariosRepository.js";
+import { listarDeTarea as listarAdjuntosDeTarea } from "./adjuntosRepository.js";
 
 // `vencida` y `dias_para_vencer` se calculan en la base para que la fecha de "hoy" sea una sola.
 // Los responsables no salen de acá (son varios por tarea): los agrega adjuntarResponsables().
@@ -28,7 +29,8 @@ const SELECT_TAREA = `
     t.fecha_alta,
     t.fecha_modificacion,
     (et.es_final = 0 AND t.fecha_vencimiento IS NOT NULL AND t.fecha_vencimiento < CURDATE()) AS vencida,
-    DATEDIFF(t.fecha_vencimiento, CURDATE()) AS dias_para_vencer
+    DATEDIFF(t.fecha_vencimiento, CURDATE()) AS dias_para_vencer,
+    (SELECT COUNT(*) FROM tarea_adjunto ta WHERE ta.id_tarea = t.id_tarea AND ta.habilita = 1) AS total_adjuntos
   FROM tarea t
   INNER JOIN proyecto pr ON pr.id_proyecto = t.id_proyecto
   INNER JOIN estado_tarea et ON et.id_etarea = t.id_etarea
@@ -300,7 +302,8 @@ export const insertarMenciones = (id_tarea_comentario, ids_usuario, connection) 
     connection,
   );
 
-// Cada comentario trae `menciones: [{ id_usuario, nombre_usuario }]` para poder resaltarlas.
+// Cada comentario trae `menciones: [{ id_usuario, nombre_usuario }]` para poder resaltarlas
+// y `adjuntos`: los archivos que se subieron junto con él.
 export const listarComentarios = async (id_tarea) => {
   const comentarios = await consultar(
     `SELECT
@@ -326,11 +329,14 @@ export const listarComentarios = async (id_tarea) => {
      WHERE c.id_tarea = ? AND c.habilita = 1`,
     [id_tarea],
   );
+  const adjuntos = await listarAdjuntosDeTarea(id_tarea);
   return comentarios.map((comentario) => ({
     ...comentario,
     menciones: menciones
       .filter((mencion) => mencion.id_tarea_comentario === comentario.id_tarea_comentario)
       .map(({ id_usuario, nombre_usuario }) => ({ id_usuario, nombre_usuario })),
+    // En la lista general vienen del más nuevo al más viejo: dentro del comentario van en el orden en que se subieron.
+    adjuntos: adjuntos.filter((adjunto) => adjunto.id_tarea_comentario === comentario.id_tarea_comentario).reverse(),
   }));
 };
 
@@ -342,5 +348,5 @@ export const obtenerComentario = async (id_tarea_comentario) => {
   return filas[0] ?? null;
 };
 
-export const deshabilitarComentario = (id_tarea_comentario) =>
-  consultar("UPDATE tarea_comentario SET habilita = 0 WHERE id_tarea_comentario = ?", [id_tarea_comentario]);
+export const deshabilitarComentario = (id_tarea_comentario, connection) =>
+  consultar("UPDATE tarea_comentario SET habilita = 0 WHERE id_tarea_comentario = ?", [id_tarea_comentario], connection);

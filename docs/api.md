@@ -24,6 +24,8 @@ API REST sobre HTTP y JSON. En desarrollo corre en `http://localhost:4010`.
 | 403 | El usuario no tiene permiso para esa acción. |
 | 404 | El recurso (o la ruta) no existe. |
 | 409 | La acción choca con el estado actual (duplicado, proyecto archivado, integrante con tareas abiertas…). |
+| 413 | Un archivo adjunto supera el tamaño máximo. |
+| 415 | Se esperaba `multipart/form-data` (subida de archivos) y llegó otra cosa. |
 | 503 | No se pudo conectar con la base de datos. |
 | 500 | Error inesperado. El detalle queda en el log del servidor, no en la respuesta. |
 
@@ -45,7 +47,7 @@ Una tarea puede tener varios responsables y todos pueden actualizarla. Ser respo
 |---|---|---|
 | `GET /salud` | público | `{ "ok": true }`. Para monitoreo. |
 | `GET /usuarios/authStatus` | token válido | `{ usuario }`: datos de la persona + `id_usuario`, `id_tusuario`, `nombre_tusuario`. Estos tres vienen en `null` si la persona no es usuaria habilitada del Organizador. |
-| `GET /catalogos` | usuario | `{ tiposUsuario, estadosProyecto, estadosTarea, prioridades, tiposActualizacion, configuracion }`. `configuracion` trae `dias_aviso_vencimiento` y `dias_finalizadas_en_tablero`. |
+| `GET /catalogos` | usuario | `{ tiposUsuario, estadosProyecto, estadosTarea, prioridades, tiposActualizacion, configuracion }`. `configuracion` trae `dias_aviso_vencimiento`, `dias_finalizadas_en_tablero` y `adjuntos` (`{ max_mb, extensiones, maximo_por_envio }`: las reglas para subir archivos). |
 | `GET /dashboard` | usuario | Panel según el rol (ver abajo). |
 | `GET /actividad` | usuario | Actividad reciente de los proyectos visibles. Filtros: `id_proyecto`, `id_tarea`, `id_usuario`, `cantidad` (máx. 200, por defecto 30). |
 
@@ -124,9 +126,13 @@ Obligatorios: `nombre_proyecto` (3 a 150 caracteres) e `id_eproyecto`. La fecha 
 | `PATCH /tareas/:id_tarea/mover` | gestor o un responsable | Drag and drop del tablero (ver abajo). |
 | `GET /tareas/:id_tarea/actualizaciones` | integrante | Historial de seguimiento, de la más nueva a la más vieja. |
 | `POST /tareas/:id_tarea/actualizaciones` | gestor o un responsable | Registra avance, estado, novedad o dificultad. |
-| `GET /tareas/:id_tarea/comentarios` | integrante | Comentarios, del más viejo al más nuevo. Cada uno trae `menciones: [{ id_usuario, nombre_usuario }]`. |
-| `POST /tareas/:id_tarea/comentarios` | integrante | Body: `{ comentario, ids_mencionados }`. Devuelve la lista actualizada. Ver "Menciones". |
-| `DELETE /tareas/:id_tarea/comentarios/:id_tarea_comentario` | autor o admin | Borrado lógico. |
+| `GET /tareas/:id_tarea/comentarios` | integrante | Comentarios, del más viejo al más nuevo. Cada uno trae `menciones: [{ id_usuario, nombre_usuario }]` y `adjuntos` (sus archivos). |
+| `POST /tareas/:id_tarea/comentarios` | integrante | Body: `{ comentario, ids_mencionados, ids_adjuntos }`. Devuelve la lista actualizada. Ver "Menciones" y "Archivos adjuntos". |
+| `DELETE /tareas/:id_tarea/comentarios/:id_tarea_comentario` | autor o admin | Borrado lógico. Se eliminan también los archivos del comentario. |
+| `GET /tareas/:id_tarea/adjuntos` | integrante | Archivos de la tarea, del más nuevo al más viejo. Incluye los que se subieron en un comentario. |
+| `POST /tareas/:id_tarea/adjuntos` | integrante | Sube archivos (`multipart/form-data`). Ver "Archivos adjuntos". |
+| `GET /tareas/:id_tarea/adjuntos/:id_tarea_adjunto/archivo` | integrante | El archivo en sí. |
+| `DELETE /tareas/:id_tarea/adjuntos/:id_tarea_adjunto` | quien lo subió, gestor o admin | Lo elimina. Devuelve la lista actualizada. |
 
 Filtros de `GET /tareas`:
 
@@ -145,7 +151,7 @@ Filtros de `GET /tareas`:
 | `ordenar` | `tablero` (por defecto: estado y posición), `vencimiento` o `finalizacion` (de la más reciente a la más vieja). |
 | `limite` | Máximo de filas (por defecto 1000, máx. 2000). |
 
-Cada tarea trae, además de sus columnas: `nombre_proyecto`, `responsables` (lista de `{ id_usuario, nombre_usuario }`, vacía si está sin asignar), `nombre_prioridad`, `nombre_etarea`, `es_final`, `nombre_creador`, `vencida` (1/0) y `dias_para_vencer`.
+Cada tarea trae, además de sus columnas: `nombre_proyecto`, `responsables` (lista de `{ id_usuario, nombre_usuario }`, vacía si está sin asignar), `nombre_prioridad`, `nombre_etarea`, `es_final`, `nombre_creador`, `vencida` (1/0), `dias_para_vencer` y `total_adjuntos`.
 
 Body de `POST /tareas`:
 
@@ -191,6 +197,34 @@ En el texto de un comentario se etiqueta con `@Nombre Apellido` y se mandan en `
 - Solo cuenta un id si el nombre de ese usuario figura en el texto precedido por `@`. Los demás se ignoran.
 - Se puede etiquetar a cualquier usuario habilitado. Si no es integrante del proyecto, se lo suma como integrante (queda registrado en la actividad quién lo sumó).
 - El etiquetado recibe la notificación "Mención en un comentario" en lugar de la de "Nuevo comentario".
+
+### Archivos adjuntos
+
+A una tarea se le pueden adjuntar imágenes (JPG, PNG, GIF, WEBP) y PDF de hasta `ADJUNTOS_MAX_MB` (5 MB por defecto) cada uno, hasta 5 por envío.
+
+`POST /tareas/:id_tarea/adjuntos` recibe `multipart/form-data` con los archivos en el campo `archivos` (repetido, uno por archivo) y responde `201`:
+
+```json
+{
+  "ids_subidos": [31, 32],
+  "adjuntos": [
+    {
+      "id_tarea_adjunto": 32, "id_tarea": 98, "id_tarea_comentario": null,
+      "id_usuario": 4, "nombre_usuario": "Ana Prueba",
+      "nombre_original": "Informe técnico.pdf", "tipo_mime": "application/pdf", "tamano": 184320,
+      "fecha_alta": "2026-12-09 10:15:00"
+    }
+  ]
+}
+```
+
+`adjuntos` es la lista completa de la tarea, la misma que devuelve `GET /tareas/:id_tarea/adjuntos`. `tamano` está en bytes.
+
+- **Qué se acepta.** Se mira la extensión y también el contenido del archivo: un ejecutable renombrado a `.jpg` se rechaza. Si un archivo del envío no pasa, no se guarda ninguno (`400` con `errores.archivos`). Uno que supera el tamaño máximo responde `413`.
+- **Quién.** Sube cualquier integrante del proyecto. Elimina quien lo subió, quien gestiona el proyecto o un administrador. Con la tarea o el proyecto archivados los archivos se ven y se descargan, pero no se suben ni se eliminan (`409`).
+- **Descarga.** `GET …/archivo` exige el token como cualquier otra ruta: no hay una URL pública. Responde el archivo con su `Content-Type` y el nombre original en `Content-Disposition`. El front lo pide con axios y lo muestra desde una URL temporal ([`front/src/hooks/useArchivoAdjunto.js`](../front/src/hooks/useArchivoAdjunto.js)).
+- **En un comentario.** Se hace en dos pasos: primero se suben los archivos con `POST …/adjuntos?para_comentario=1` y después se manda el comentario con los `ids_subidos` en `ids_adjuntos`. Solo se aceptan archivos de esa tarea, subidos por quien comenta y que no estén ya en otro comentario. Con archivos, el texto del comentario es opcional. Con `para_comentario=1` la subida no genera aviso ni actividad propios: alcanza con los del comentario.
+- **Al eliminar.** La fila queda con `habilita = 0` (se conserva quién subió qué) y el archivo se borra del disco.
 
 ## Integración con git
 
@@ -268,6 +302,7 @@ Cuándo se generan:
 | Cambio de fecha de entrega | Cambió la fecha de vencimiento. | A los responsables. |
 | Avance registrado | Un responsable cambió el estado o el avance, o informó una novedad. | A quien creó la tarea y a los demás responsables. |
 | Nuevo comentario | Alguien comentó. | A los responsables y a quien creó la tarea. |
+| Archivo adjunto | Alguien subió archivos a la tarea (no cuenta lo que se adjunta dentro de un comentario). | A los responsables y a quien creó la tarea. |
 | Mención en un comentario | Alguien etiquetó a un usuario con `@`. | Al usuario etiquetado. |
 | Próxima a vencer | Una tarea abierta vence dentro de `DIAS_AVISO_VENCIMIENTO` días o ya venció. Se revisa al arrancar el back y una vez por hora. | A cada responsable. |
 

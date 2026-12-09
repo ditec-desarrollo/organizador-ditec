@@ -1,4 +1,5 @@
 import EventRoundedIcon from "@mui/icons-material/EventRounded";
+import AttachFileRoundedIcon from "@mui/icons-material/AttachFileRounded";
 import { clasePrioridad } from "../../utils/estados";
 import { alertaVencimiento, textoVencimiento } from "../../utils/fechas";
 import BarraAvance from "../ui/BarraAvance";
@@ -40,6 +41,12 @@ const TarjetaTarea = ({ tarea, mostrarProyecto, onAbrir, arrastre, arrastrando =
 
     <div className="org-tarjeta__fila">
       <ResponsablesTarea responsables={tarea.responsables} />
+      {tarea.total_adjuntos > 0 && (
+        <span className="org-dato" title={tarea.total_adjuntos === 1 ? "1 archivo adjunto" : `${tarea.total_adjuntos} archivos adjuntos`}>
+          <AttachFileRoundedIcon />
+          {tarea.total_adjuntos}
+        </span>
+      )}
     </div>
   </article>
 );

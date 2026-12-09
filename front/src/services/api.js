@@ -60,9 +60,26 @@ export const tareasApi = {
   actualizaciones: (id_tarea) => get(`/tareas/${id_tarea}/actualizaciones`),
   registrarActualizacion: (id_tarea, datos) => post(`/tareas/${id_tarea}/actualizaciones`, datos),
   comentarios: (id_tarea) => get(`/tareas/${id_tarea}/comentarios`),
-  // datos: { comentario, ids_mencionados }
+  // datos: { comentario, ids_mencionados, ids_adjuntos }
   comentar: (id_tarea, datos) => post(`/tareas/${id_tarea}/comentarios`, datos),
   eliminarComentario: (id_tarea, id_tarea_comentario) => del(`/tareas/${id_tarea}/comentarios/${id_tarea_comentario}`),
+
+  // Archivos adjuntos (imágenes y PDF).
+  adjuntos: (id_tarea) => get(`/tareas/${id_tarea}/adjuntos`),
+  // archivos: lista de File. Devuelve { ids_subidos, adjuntos }.
+  // paraComentario: los sube el formulario de comentarios, que enseguida los vincula a su comentario.
+  adjuntar: (id_tarea, archivos, { paraComentario = false } = {}) => {
+    const formulario = new FormData();
+    for (const archivo of archivos) formulario.append("archivos", archivo);
+    // Sin fijar Content-Type: axios arma el multipart con su separador.
+    return axios
+      .post(`/tareas/${id_tarea}/adjuntos`, formulario, { params: paraComentario ? { para_comentario: 1 } : undefined })
+      .then((r) => r.data);
+  },
+  // El archivo en sí, como Blob: se pide con el token, no hay una URL pública (ver hooks/useArchivoAdjunto.js).
+  archivoDeAdjunto: (id_tarea, id_tarea_adjunto) =>
+    axios.get(`/tareas/${id_tarea}/adjuntos/${id_tarea_adjunto}/archivo`, { responseType: "blob" }).then((r) => r.data),
+  eliminarAdjunto: (id_tarea, id_tarea_adjunto) => del(`/tareas/${id_tarea}/adjuntos/${id_tarea_adjunto}`),
 };
 
 // Commits que avisó el hook de Claude Code (solo administradores).

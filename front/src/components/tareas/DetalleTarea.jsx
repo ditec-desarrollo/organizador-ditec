@@ -13,6 +13,7 @@ import { nombresDeResponsables } from "../../utils/opciones";
 import BarraAvance from "../ui/BarraAvance";
 import { ChipEstadoTarea, ChipNeutro, ChipPrioridad } from "../ui/Chips";
 import { Consulta } from "../ui/Estados";
+import AdjuntosTarea from "./AdjuntosTarea";
 import ComentariosTarea from "./ComentariosTarea";
 import FormularioActualizacion from "./FormularioActualizacion";
 import FormularioTarea from "./FormularioTarea";
@@ -51,9 +52,9 @@ const FichaTarea = ({ tarea }) => (
   </dl>
 );
 
-const SOLAPAS = ["seguimiento", "historial", "comentarios"];
+const SOLAPAS = ["seguimiento", "historial", "comentarios", "archivos"];
 
-// Detalle de una tarea: datos, seguimiento, historial y comentarios.
+// Detalle de una tarea: datos, seguimiento, historial, comentarios y archivos adjuntos.
 // Lo monta LayoutPrincipal cuando la URL trae ?tarea=<id>, así se abre desde cualquier pantalla.
 // `solapaInicial` (de &solapa=<nombre>) elige en cuál se abre; si no viene o no existe, en Seguimiento.
 const DetalleTarea = ({ idTarea, solapaInicial, onCerrar }) => {
@@ -119,6 +120,7 @@ const DetalleTarea = ({ idTarea, solapaInicial, onCerrar }) => {
                   <Tab value="seguimiento" label="Seguimiento" />
                   <Tab value="historial" label="Historial" />
                   <Tab value="comentarios" label="Comentarios" />
+                  <Tab value="archivos" label={t.total_adjuntos > 0 ? `Archivos (${t.total_adjuntos})` : "Archivos"} />
                 </Tabs>
 
                 {pestana === "seguimiento" &&
@@ -133,6 +135,7 @@ const DetalleTarea = ({ idTarea, solapaInicial, onCerrar }) => {
                   ))}
                 {pestana === "historial" && <HistorialTarea idTarea={idTarea} />}
                 {pestana === "comentarios" && <ComentariosTarea idTarea={idTarea} idProyecto={t.id_proyecto} puedeComentar={!soloLectura} />}
+                {pestana === "archivos" && <AdjuntosTarea idTarea={idTarea} puedeAdjuntar={!soloLectura} puedeGestionar={t.puede_gestionar} />}
               </div>
             </div>
           )}

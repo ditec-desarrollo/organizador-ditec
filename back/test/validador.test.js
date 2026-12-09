@@ -73,7 +73,7 @@ test("tarea: acepta varios responsables, sin repetidos, y rechaza una lista invÃ
 });
 
 test("comentario: el texto es obligatorio y las menciones son una lista opcional de ids", () => {
-  assert.deepEqual(datosComentario({ comentario: " Hola " }), { comentario: "Hola", ids_mencionados: [] });
+  assert.deepEqual(datosComentario({ comentario: " Hola " }), { comentario: "Hola", ids_mencionados: [], ids_adjuntos: [] });
   assert.deepEqual(datosComentario({ comentario: "Hola", ids_mencionados: [3, 3, 9] }).ids_mencionados, [3, 9]);
   assert.ok(erroresDe(() => datosComentario({ ids_mencionados: [3] })).comentario);
   assert.ok(erroresDe(() => datosComentario({ comentario: "Hola", ids_mencionados: ["x"] })).ids_mencionados);

@@ -1,15 +1,17 @@
 // Prueba de integración contra la base real (la de back/.env). Recorre el flujo completo:
 // usuarios, proyectos, integrantes y responsables, tareas con varios responsables, permisos por rol,
 // seguimiento e historial, tablero (mover y reordenar), comentarios y menciones, notificaciones,
-// panel, la API por HTTP y la integración con git (commits que generan tareas).
+// panel, la API por HTTP, la integración con git (commits que generan tareas) y los archivos adjuntos.
 //
 //   npm run test:integracion
 //
 // Es para la base de DESARROLLO. Para no mezclarse con datos reales:
 //   · solo corre si no hay usuarios, proyectos ni tareas cargados;
 //   · usa tres usuarios de prueba con id_persona negativo (no existen en Ciudad Digital);
-//   · al terminar borra todo lo que creó y deja los contadores de id como estaban.
+//   · al terminar borra todo lo que creó (también los archivos que subió) y deja los contadores de id como estaban.
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
 import jwt from "jsonwebtoken";
 import app from "../app.js";
 import { env } from "../config/env.js";
@@ -29,6 +31,7 @@ import { ESTADOS_PROYECTO, ESTADOS_TAREA, PRIORIDADES, RESULTADOS_COMMIT, ROLES,
 
 // Tablas que la prueba ensucia, en el orden en que hay que vaciarlas (hijas antes que padres).
 const TABLAS = [
+  "tarea_adjunto",
   "commit_recibido",
   "usuario_alias_git",
   "proyecto_repositorio",
@@ -685,8 +688,8 @@ const probarIntegracionConGit = async ({ admin, supervisor, colaborador, proyect
   });
 
   await paso("commits: la identidad fija de la máquina gana, y un autor que no era integrante se suma al proyecto", async () => {
-    await usuariosRepository.crear({ id_persona: -5, id_tusuario: ROLES.COLABORADOR, id_usuario_alta: null });
-    const externo = await usuariosRepository.buscarPorPersona(-5);
+    await usuariosRepository.crear({ id_persona: -6, id_tusuario: ROLES.COLABORADOR, id_usuario_alta: null });
+    const externo = await usuariosRepository.buscarPorPersona(-6);
     await integracionesService.agregarAlias(admin, externo.id_usuario, "externo");
     assert.equal(await proyectosRepository.esIntegrante(proyecto.id_proyecto, externo.id_usuario), false);
 
@@ -755,6 +758,240 @@ const probarIntegracionConGit = async ({ admin, supervisor, colaborador, proyect
   });
 };
 
+// Archivos adjuntos: se prueban por HTTP porque la subida pasa por multer.
+// Usa un proyecto y una tarea propios, y corre al final para no cambiar lo que cuentan los pasos anteriores.
+const probarAdjuntos = async ({ admin, supervisor, colaborador, ajeno }) => {
+  const con = (bytes, total = 64) => Buffer.concat([Buffer.from(bytes), Buffer.alloc(total)]);
+  const PNG = con([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 300);
+  const PDF = con(Buffer.from("%PDF-1.7\n"), 900);
+  const EJECUTABLE = con(Buffer.from("MZ"));
+
+  const proyecto = await proyectosService.crear(supervisor, {
+    nombre_proyecto: "Proyecto con adjuntos",
+    descripcion: null,
+    fecha_inicio: null,
+    fecha_fin_estimada: null,
+    id_eproyecto: ESTADOS_PROYECTO.ACTIVO,
+  });
+  await proyectosService.agregarIntegrante(supervisor, proyecto.id_proyecto, colaborador.id_usuario);
+  const datosTarea = (titulo) => ({
+    id_proyecto: proyecto.id_proyecto,
+    titulo,
+    descripcion: null,
+    ids_responsables: [colaborador.id_usuario],
+    id_prioridad: PRIORIDADES.MEDIA,
+    id_etarea: null,
+    porcentaje_avance: null,
+    fecha_inicio: null,
+    fecha_vencimiento: null,
+  });
+  const tarea = await tareasService.crear(supervisor, datosTarea("Tarea con archivos"));
+  const otraTarea = await tareasService.crear(supervisor, datosTarea("Otra tarea"));
+  const id = tarea.id_tarea;
+
+  const servidor = await new Promise((resolve) => {
+    const s = app.listen(0, "127.0.0.1", () => resolve(s));
+  });
+  const base = `http://127.0.0.1:${servidor.address().port}`;
+  const token = (usuario) => jwt.sign({ id: usuario.id_persona }, env.jwtSecretKey, { expiresIn: "5m" });
+  const pedir = async (usuario, metodo, ruta, cuerpo) => {
+    const respuesta = await fetch(`${base}${ruta}`, {
+      method: metodo,
+      headers: { ...(usuario ? { Authorization: token(usuario) } : {}), "Content-Type": "application/json" },
+      body: cuerpo ? JSON.stringify(cuerpo) : undefined,
+    });
+    return { estado: respuesta.status, datos: await respuesta.json() };
+  };
+  // archivos: [[nombre, contenido], …]
+  const subir = async (usuario, id_tarea, archivos, consulta = "") => {
+    const formulario = new FormData();
+    for (const [nombre, contenido] of archivos) formulario.append("archivos", new Blob([contenido]), nombre);
+    const respuesta = await fetch(`${base}/tareas/${id_tarea}/adjuntos${consulta}`, {
+      method: "POST",
+      headers: usuario ? { Authorization: token(usuario) } : {},
+      body: formulario,
+    });
+    return { estado: respuesta.status, datos: await respuesta.json() };
+  };
+  const bajar = (usuario, id_tarea, id_tarea_adjunto) =>
+    fetch(`${base}/tareas/${id_tarea}/adjuntos/${id_tarea_adjunto}/archivo`, { headers: usuario ? { Authorization: token(usuario) } : {} });
+
+  const carpeta = (id_tarea) => path.join(env.adjuntos.dir, String(id_tarea));
+  const enDisco = async (id_tarea) => (await fs.readdir(carpeta(id_tarea)).catch(() => [])).sort();
+  const avisosDeAdjunto = async (usuario) =>
+    (await notificacionesRepository.listar(usuario.id_usuario)).filter((n) => n.id_tnotificacion === TIPOS_NOTIFICACION.ADJUNTO).length;
+
+  let idImagen, idPdf;
+
+  try {
+    await paso("adjuntos: un integrante sube una imagen y un PDF; quedan en la lista, en el disco y en el contador", async () => {
+      const vacia = await pedir(colaborador, "GET", `/tareas/${id}/adjuntos`);
+      assert.equal(vacia.estado, 200);
+      assert.deepEqual(vacia.datos, []);
+
+      const subida = await subir(colaborador, id, [["Captura de pantalla ñ.png", PNG], ["Informe técnico.PDF", PDF]]);
+      assert.equal(subida.estado, 201, JSON.stringify(subida.datos));
+      assert.equal(subida.datos.ids_subidos.length, 2);
+      assert.equal(subida.datos.adjuntos.length, 2);
+      const imagen = subida.datos.adjuntos.find((a) => a.nombre_original === "Captura de pantalla ñ.png");
+      const pdf = subida.datos.adjuntos.find((a) => a.nombre_original === "Informe técnico.PDF");
+      assert.ok(imagen && pdf, "se conserva el nombre original, con acentos");
+      assert.equal(imagen.tipo_mime, "image/png");
+      assert.equal(imagen.tamano, PNG.length);
+      assert.equal(imagen.id_usuario, colaborador.id_usuario);
+      assert.equal(imagen.id_tarea_comentario, null);
+      assert.equal(pdf.tipo_mime, "application/pdf");
+      assert.ok(!("nombre_guardado" in imagen), "el nombre en disco no sale del back");
+      idImagen = imagen.id_tarea_adjunto;
+      idPdf = pdf.id_tarea_adjunto;
+
+      const guardados = await consultar("SELECT nombre_guardado FROM tarea_adjunto WHERE id_tarea = ? ORDER BY nombre_guardado", [id]);
+      assert.deepEqual(await enDisco(id), guardados.map((g) => g.nombre_guardado), "en el disco están esos archivos y ningún otro");
+      for (const { nombre_guardado } of guardados) assert.match(nombre_guardado, /^[a-f0-9]{32}\.(png|pdf)$/);
+
+      assert.equal((await pedir(colaborador, "GET", `/tareas/${id}`)).datos.total_adjuntos, 2);
+      const enLista = (await pedir(admin, "GET", `/tareas?id_proyecto=${proyecto.id_proyecto}`)).datos;
+      assert.equal(enLista.find((t) => t.id_tarea === id).total_adjuntos, 2);
+      assert.equal(enLista.find((t) => t.id_tarea === otraTarea.id_tarea).total_adjuntos, 0);
+
+      assert.equal(await avisosDeAdjunto(supervisor), 1, "se le avisa una vez a quien creó la tarea");
+      assert.equal(await avisosDeAdjunto(colaborador), 0, "no se le avisa a quien lo subió");
+      const [actividad] = await consultar("SELECT accion, descripcion FROM registro_actividad WHERE id_tarea = ? ORDER BY id_registro_actividad DESC LIMIT 1", [id]);
+      assert.equal(actividad.accion, "ADJUNTO_AGREGADO");
+      assert.ok(actividad.descripcion.includes("2 archivos"));
+
+      const catalogos = await pedir(colaborador, "GET", "/catalogos");
+      assert.deepEqual(catalogos.datos.configuracion.adjuntos, { max_mb: env.adjuntos.maxMb, extensiones: [".jpg", ".jpeg", ".png", ".gif", ".webp", ".pdf"], maximo_por_envio: 5 });
+    });
+
+    await paso("adjuntos: la descarga devuelve el mismo archivo, con su tipo y su nombre", async () => {
+      const imagen = await bajar(supervisor, id, idImagen);
+      assert.equal(imagen.status, 200);
+      assert.equal(imagen.headers.get("content-type"), "image/png");
+      assert.equal(imagen.headers.get("x-content-type-options"), "nosniff");
+      assert.ok(imagen.headers.get("content-disposition").startsWith("inline; filename="));
+      assert.ok(imagen.headers.get("content-disposition").includes(encodeURIComponent("Captura de pantalla ñ.png")));
+      assert.ok(imagen.headers.get("cache-control").includes("private"));
+      assert.ok(Buffer.from(await imagen.arrayBuffer()).equals(PNG), "vuelve idéntico");
+      const pdf = await bajar(colaborador, id, idPdf);
+      assert.equal(pdf.headers.get("content-type"), "application/pdf");
+      assert.ok(Buffer.from(await pdf.arrayBuffer()).equals(PDF));
+    });
+
+    await paso("adjuntos: se rechaza lo que no corresponde y no queda nada en el disco", async () => {
+      const antes = await enDisco(id);
+      const disfrazado = await subir(colaborador, id, [["foto.jpg", EJECUTABLE]]);
+      assert.equal(disfrazado.estado, 400, "un ejecutable renombrado a .jpg");
+      assert.ok(disfrazado.datos.errores.archivos);
+      assert.equal((await subir(colaborador, id, [["notas.txt", Buffer.from("hola")]])).estado, 400, "tipo no permitido");
+      assert.equal((await subir(colaborador, id, [["buena.png", PNG], ["mala.exe", EJECUTABLE]])).estado, 400, "si uno es inválido no se guarda ninguno");
+      const enorme = await subir(colaborador, id, [["enorme.pdf", Buffer.concat([PDF, Buffer.alloc(env.adjuntos.maxMb * 1024 * 1024)])]]);
+      assert.equal(enorme.estado, 413);
+      assert.equal((await subir(colaborador, id, Array.from({ length: 6 }, (_, i) => [`foto-${i}.png`, PNG]))).estado, 400, "más de 5 por envío");
+      assert.equal((await subir(colaborador, id, [])).estado, 400, "sin archivos");
+      assert.equal((await pedir(colaborador, "POST", `/tareas/${id}/adjuntos`, { archivos: [] })).estado, 415, "tiene que ser multipart");
+
+      // Quien no es integrante del proyecto no sube, no lista ni descarga. Sin token, tampoco.
+      assert.equal((await subir(ajeno, id, [["foto.png", PNG]])).estado, 403);
+      assert.equal((await pedir(ajeno, "GET", `/tareas/${id}/adjuntos`)).estado, 403);
+      assert.equal((await bajar(ajeno, id, idImagen)).status, 403);
+      assert.equal((await pedir(ajeno, "DELETE", `/tareas/${id}/adjuntos/${idImagen}`)).estado, 403);
+      assert.equal((await bajar(null, id, idImagen)).status, 401);
+      assert.equal((await subir(null, id, [["foto.png", PNG]])).estado, 401);
+
+      // Un adjunto solo se alcanza por su tarea.
+      assert.equal((await bajar(colaborador, otraTarea.id_tarea, idImagen)).status, 404);
+      assert.equal((await pedir(supervisor, "DELETE", `/tareas/${otraTarea.id_tarea}/adjuntos/${idImagen}`)).estado, 404);
+      assert.equal((await bajar(colaborador, id, 999999)).status, 404);
+      assert.equal((await bajar(colaborador, id, "abc")).status, 400);
+      assert.equal((await subir(colaborador, 999999, [["foto.png", PNG]])).estado, 404);
+
+      assert.deepEqual(await enDisco(id), antes, "ningún rechazo dejó archivos");
+      assert.equal((await pedir(colaborador, "GET", `/tareas/${id}/adjuntos`)).datos.length, 2);
+    });
+
+    await paso("adjuntos en comentarios: quedan pegados al comentario, sin aviso aparte, y se van con él", async () => {
+      const subida = await subir(colaborador, id, [["evidencia.png", PNG]], "?para_comentario=1");
+      assert.equal(subida.estado, 201);
+      const [idEvidencia] = subida.datos.ids_subidos;
+      assert.equal(await avisosDeAdjunto(supervisor), 1, "el aviso lo da el comentario, no la subida");
+
+      // Solo quien lo subió lo puede pegar a un comentario suyo, y de esa misma tarea.
+      assert.equal((await pedir(supervisor, "POST", `/tareas/${id}/comentarios`, { comentario: "Con archivo ajeno", ids_adjuntos: [idEvidencia] })).estado, 400);
+      assert.equal((await pedir(colaborador, "POST", `/tareas/${otraTarea.id_tarea}/comentarios`, { comentario: "En otra tarea", ids_adjuntos: [idEvidencia] })).estado, 400);
+      assert.equal((await pedir(colaborador, "POST", `/tareas/${id}/comentarios`, { comentario: "No existe", ids_adjuntos: [999999] })).estado, 400);
+      assert.equal((await pedir(colaborador, "POST", `/tareas/${id}/comentarios`, {})).estado, 400, "sin texto ni archivos no hay comentario");
+
+      const comentada = await pedir(colaborador, "POST", `/tareas/${id}/comentarios`, { ids_adjuntos: [idEvidencia] });
+      assert.equal(comentada.estado, 201, JSON.stringify(comentada.datos));
+      const comentario = comentada.datos.at(-1);
+      assert.equal(comentario.comentario, "", "un comentario puede ser solo archivos");
+      assert.deepEqual(comentario.adjuntos.map((a) => a.id_tarea_adjunto), [idEvidencia]);
+      assert.equal(comentario.adjuntos[0].nombre_original, "evidencia.png");
+      assert.equal((await pedir(colaborador, "POST", `/tareas/${id}/comentarios`, { comentario: "Otra vez", ids_adjuntos: [idEvidencia] })).estado, 400, "un archivo va en un solo comentario");
+
+      const lista = (await pedir(supervisor, "GET", `/tareas/${id}/adjuntos`)).datos;
+      assert.equal(lista.length, 3, "los archivos de los comentarios también están en la solapa Archivos");
+      assert.equal(lista.find((a) => a.id_tarea_adjunto === idEvidencia).id_tarea_comentario, comentario.id_tarea_comentario);
+      assert.equal((await enDisco(id)).length, 3);
+
+      const borrado = await pedir(colaborador, "DELETE", `/tareas/${id}/comentarios/${comentario.id_tarea_comentario}`);
+      assert.equal(borrado.estado, 200);
+      assert.equal((await pedir(supervisor, "GET", `/tareas/${id}/adjuntos`)).datos.length, 2);
+      assert.equal((await enDisco(id)).length, 2, "el archivo del comentario se borró del disco");
+      assert.equal((await bajar(colaborador, id, idEvidencia)).status, 404);
+      assert.equal((await pedir(colaborador, "GET", `/tareas/${id}`)).datos.total_adjuntos, 2);
+    });
+
+    await paso("adjuntos: elimina quien lo subió o quien gestiona el proyecto; la fila queda y el archivo no", async () => {
+      const delSupervisor = (await subir(supervisor, id, [["del-supervisor.pdf", PDF]])).datos.ids_subidos[0];
+      assert.equal(await avisosDeAdjunto(colaborador), 1, "se le avisa al responsable");
+      const ajena = await pedir(colaborador, "DELETE", `/tareas/${id}/adjuntos/${delSupervisor}`);
+      assert.equal(ajena.estado, 403, "un colaborador no borra archivos de otro");
+
+      const propia = await pedir(colaborador, "DELETE", `/tareas/${id}/adjuntos/${idPdf}`);
+      assert.equal(propia.estado, 200);
+      assert.deepEqual(propia.datos.map((a) => a.id_tarea_adjunto).sort(), [idImagen, delSupervisor].sort());
+      assert.equal((await pedir(colaborador, "DELETE", `/tareas/${id}/adjuntos/${idPdf}`)).estado, 404, "ya estaba eliminado");
+      assert.equal((await bajar(colaborador, id, idPdf)).status, 404);
+
+      const porGestor = await pedir(supervisor, "DELETE", `/tareas/${id}/adjuntos/${idImagen}`);
+      assert.equal(porGestor.estado, 200, "quien gestiona el proyecto borra cualquiera");
+      assert.equal((await enDisco(id)).length, 1);
+      const [{ total, habilitados }] = await consultar("SELECT COUNT(*) AS total, SUM(habilita) AS habilitados FROM tarea_adjunto WHERE id_tarea = ?", [id]);
+      assert.equal(Number(total), 4, "las filas se conservan");
+      assert.equal(Number(habilitados), 1);
+      const [actividad] = await consultar("SELECT accion FROM registro_actividad WHERE id_tarea = ? ORDER BY id_registro_actividad DESC LIMIT 1", [id]);
+      assert.equal(actividad.accion, "ADJUNTO_ELIMINADO");
+      assert.equal((await pedir(admin, "DELETE", `/tareas/${id}/adjuntos/${delSupervisor}`)).estado, 200, "y también el administrador");
+      assert.equal((await pedir(admin, "GET", `/tareas/${id}`)).datos.total_adjuntos, 0);
+    });
+
+    await paso("adjuntos: en una tarea o un proyecto archivado se ven y se descargan, pero no se suben ni se borran", async () => {
+      const idQueda = (await subir(colaborador, id, [["queda.png", PNG]])).datos.ids_subidos[0];
+      await tareasService.archivar(supervisor, id, 1);
+      assert.equal((await subir(colaborador, id, [["foto.png", PNG]])).estado, 409);
+      assert.equal((await pedir(colaborador, "DELETE", `/tareas/${id}/adjuntos/${idQueda}`)).estado, 409);
+      assert.equal((await pedir(colaborador, "GET", `/tareas/${id}/adjuntos`)).datos.length, 1);
+      assert.equal((await bajar(colaborador, id, idQueda)).status, 200);
+      await tareasService.archivar(supervisor, id, 0);
+
+      await proyectosService.archivar(supervisor, proyecto.id_proyecto, 1);
+      assert.equal((await subir(supervisor, id, [["foto.png", PNG]])).estado, 409);
+      assert.equal((await pedir(supervisor, "DELETE", `/tareas/${id}/adjuntos/${idQueda}`)).estado, 409);
+      assert.equal((await bajar(supervisor, id, idQueda)).status, 200);
+      await proyectosService.archivar(supervisor, proyecto.id_proyecto, 0);
+      assert.equal((await enDisco(id)).length, 1);
+    });
+  } finally {
+    await new Promise((resolve) => servidor.close(resolve));
+    // Borra del disco solo los archivos que subió la prueba (los conoce por la base) y sus carpetas si quedaron vacías.
+    const subidos = await consultar("SELECT id_tarea, nombre_guardado FROM tarea_adjunto").catch(() => []);
+    for (const { id_tarea, nombre_guardado } of subidos) await fs.unlink(path.join(carpeta(id_tarea), nombre_guardado)).catch(() => {});
+    for (const id_tarea of [id, otraTarea.id_tarea]) await fs.rmdir(carpeta(id_tarea)).catch(() => {});
+  }
+};
+
 const principal = async () => {
   console.log(`Prueba de integración sobre ${env.db.database} en ${env.db.host}:${env.db.port}\n`);
   await exigirBaseVacia();
@@ -763,6 +1000,7 @@ const principal = async () => {
     const contexto = await probarServicios();
     await probarApi(contexto);
     await probarIntegracionConGit(contexto);
+    await probarAdjuntos(contexto);
     console.log(`\n${pasos} pasos correctos.`);
   } finally {
     await limpiar();

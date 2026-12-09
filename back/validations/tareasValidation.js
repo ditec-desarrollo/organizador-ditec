@@ -1,4 +1,5 @@
 import { Validador } from "../utils/validador.js";
+import { MAXIMO_POR_ENVIO } from "../utils/adjuntos.js";
 import { ESTADOS_TAREA, PRIORIDADES, TIPOS_ACTUALIZACION } from "../utils/constantes.js";
 
 const IDS_ESTADO = Object.values(ESTADOS_TAREA);
@@ -102,11 +103,15 @@ export const datosMover = (body) => {
 };
 
 // ids_mencionados: usuarios etiquetados con @ en el texto (opcional).
+// ids_adjuntos: archivos ya subidos a la tarea que quedan como parte del comentario (opcional).
+// El texto es obligatorio salvo que el comentario lleve archivos: se puede mandar solo una imagen.
 export const datosComentario = (body) => {
   const v = new Validador(body);
+  const ids_adjuntos = v.listaDeEnteros("ids_adjuntos", { max: MAXIMO_POR_ENVIO }) ?? [];
   const datos = {
-    comentario: v.texto("comentario", { requerido: true, max: 5000 }),
+    comentario: v.texto("comentario", { requerido: ids_adjuntos.length === 0, max: 5000 }) ?? "",
     ids_mencionados: v.listaDeEnteros("ids_mencionados", { max: 30 }) ?? [],
+    ids_adjuntos,
   };
   v.verificar();
   return datos;

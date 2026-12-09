@@ -1,3 +1,4 @@
+import path from "node:path";
 import dotenv from "dotenv";
 
 dotenv.config({ quiet: true });
@@ -59,6 +60,12 @@ export const env = {
   },
   // Dirección pública del front, para el botón del mail. Vacía = el mail sale sin botón.
   urlFront: opcional("URL_FRONT").replace(/\/+$/, ""),
+  // Archivos adjuntos de las tareas: carpeta donde se guardan y tamaño máximo de cada uno.
+  // La carpeta por defecto es para desarrollo (está en .gitignore); en producción va fuera del repo.
+  adjuntos: {
+    dir: path.resolve(opcional("ADJUNTOS_DIR", "almacenamiento/adjuntos")),
+    maxMb: entero("ADJUNTOS_MAX_MB", 5),
+  },
   // Clave que manda el hook de Claude Code en cada commit (POST /integraciones/commits).
   // Vacía = la integración está apagada y esa ruta responde 503.
   integracionApiKey: opcional("INTEGRACION_API_KEY"),
