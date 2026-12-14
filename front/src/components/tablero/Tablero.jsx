@@ -7,6 +7,12 @@ import { claseEstadoTarea } from "../../utils/estados";
 import { puedeActualizarTarea } from "../../utils/permisos";
 import TarjetaTarea from "./TarjetaTarea";
 
+// La columna de un estado final va de la última finalizada a la primera. Una tarea recién soltada ahí
+// puede no tener fecha todavía (la pone el back): se toma como la más reciente.
+const momentoFinalizacion = (tarea) => (tarea.fecha_finalizacion ? Date.parse(tarea.fecha_finalizacion) : Infinity);
+const ordenarPorFinalizacion = (lista) =>
+  [...lista].sort((a, b) => momentoFinalizacion(b) - momentoFinalizacion(a) || b.id_tarea - a.id_tarea);
+
 // Tablero Kanban: una columna por estado de tarea (las columnas salen del catálogo del back).
 // Solo se pueden arrastrar las tarjetas que el usuario puede actualizar; el back vuelve a validarlo.
 //   onMover(id_tarea, id_etarea, indice) -> lo resuelve hooks/useTareas.js
@@ -20,16 +26,19 @@ const Tablero = ({ tareas, onMover, mostrarProyecto = true, idProyecto }) => {
 
   const columnas = useMemo(
     () =>
-      catalogos.estadosTarea.map((estado) => ({
-        ...estado,
-        tareas: tareas.filter((tarea) => tarea.id_etarea === estado.id_etarea),
-      })),
+      catalogos.estadosTarea.map((estado) => {
+        const delEstado = tareas.filter((tarea) => tarea.id_etarea === estado.id_etarea);
+        return { ...estado, tareas: estado.es_final === 1 ? ordenarPorFinalizacion(delEstado) : delEstado };
+      }),
     [catalogos.estadosTarea, tareas],
   );
 
   const alSoltar = ({ draggableId, source, destination }) => {
     if (!destination) return;
     if (destination.droppableId === source.droppableId && destination.index === source.index) return;
+    // Una columna final se ordena por fecha de finalización: reordenarla a mano no cambiaría nada.
+    const final = catalogos.estadosTarea.find((e) => String(e.id_etarea) === destination.droppableId)?.es_final === 1;
+    if (final && destination.droppableId === source.droppableId) return;
     onMover(Number(draggableId), Number(destination.droppableId), destination.index);
   };
 

@@ -13,6 +13,7 @@ import { nombresDeResponsables } from "../../utils/opciones";
 import BarraAvance from "../ui/BarraAvance";
 import { ChipEstadoTarea, ChipNeutro, ChipPrioridad } from "../ui/Chips";
 import { Consulta } from "../ui/Estados";
+import NumeroTarea from "../ui/NumeroTarea";
 import AdjuntosTarea from "./AdjuntosTarea";
 import ComentariosTarea from "./ComentariosTarea";
 import FormularioActualizacion from "./FormularioActualizacion";
@@ -87,6 +88,7 @@ const DetalleTarea = ({ idTarea, solapaInicial, onCerrar }) => {
     <Dialog open onClose={onCerrar} fullWidth maxWidth="md" scroll="paper">
       <DialogTitle sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
         <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{tarea?.titulo ?? "Tarea"}</span>
+        <NumeroTarea id={idTarea} grande />
         <IconButton size="small" onClick={onCerrar} aria-label="Cerrar">
           <CloseRoundedIcon />
         </IconButton>

@@ -13,6 +13,7 @@ import BarraAvance from "../components/ui/BarraAvance";
 import { ChipEstadoProyecto, ChipPrioridad } from "../components/ui/Chips";
 import { Consulta } from "../components/ui/Estados";
 import ListaActividad from "../components/ui/ListaActividad";
+import NumeroTarea from "../components/ui/NumeroTarea";
 import { useDatos } from "../context/contextos";
 import { useConsulta } from "../hooks/useConsulta";
 import { sesionApi } from "../services/api";
@@ -170,7 +171,10 @@ const FilaTarea = ({ tarea, claseFecha }) => {
   return (
     <button type="button" className="org-tv-fila__boton" onClick={() => abrirTarea(tarea.id_tarea)}>
       <span className="org-tv-fila__cuerpo">
-        <span className="org-tv-fila__texto">{tarea.titulo}</span>
+        <span className="org-tv-fila__linea">
+          <NumeroTarea id={tarea.id_tarea} soloTexto />
+          <span className="org-tv-fila__texto">{tarea.titulo}</span>
+        </span>
         <span className="org-tv-fila__meta">
           <span className={claseFecha}>{textoVencimiento(tarea)}</span> · {tarea.nombre_proyecto} · {nombresDeResponsables(tarea.responsables)}
         </span>
