@@ -216,6 +216,19 @@
   flex: 1;
   min-width: 0;
 }
+/* Número de la tarea + título, en las listas del Inicio. */
+.org-lista__titulo {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.org-lista__titulo > .org-numero-tarea {
+  margin-top: 1px;
+}
+.org-lista__titulo > .org-lista__texto {
+  flex: 1;
+  min-width: 0;
+}
 .org-lista__texto {
   display: block;
   margin: 0;
@@ -467,7 +480,16 @@
 .org-tarjeta--fija {
   cursor: default;
 }
+/* Título a la izquierda y número de la tarea fijo arriba a la derecha (no se achica con títulos largos). */
+.org-tarjeta__encabezado {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
 .org-tarjeta__titulo {
+  flex: 1;
+  min-width: 0;
   margin: 0;
   font-size: 0.88rem;
   font-weight: 600;
@@ -736,6 +758,54 @@
 /* ---------- Tabla: fila clickeable y celdas compactas ---------- */
 .org-fila--accion {
   cursor: pointer;
+}
+/* Número de la tarea (#123): se copia al tocarlo. Lo usan las tarjetas del tablero y la tabla de tareas. */
+.org-numero-tarea {
+  flex: none;
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+  white-space: nowrap;
+  color: var(--cd-accent-fuerte);
+  background: var(--cd-accent-suave);
+  border: 1px solid var(--cd-accent);
+  border-radius: 999px;
+  cursor: copy;
+  transition: color 150ms var(--cd-ease), background-color 150ms var(--cd-ease), border-color 150ms var(--cd-ease);
+}
+.org-numero-tarea:hover,
+.org-numero-tarea:focus-visible {
+  color: #fff;
+  background: var(--cd-accent);
+  border-color: var(--cd-accent);
+  outline: none;
+}
+/* En el título del detalle: más grande y centrado con la primera línea del título. */
+.org-numero-tarea--grande {
+  margin-top: 2px;
+  padding: 3px 12px;
+  font-size: 1rem;
+}
+/* Dentro de una fila que ya es un botón: se ve igual pero no reacciona al mouse (no copia). */
+.org-numero-tarea--texto,
+.org-numero-tarea--texto:hover {
+  color: var(--cd-accent-fuerte);
+  background: var(--cd-accent-suave);
+  border-color: var(--cd-accent);
+  cursor: inherit;
+}
+/* En la vista TV todo se mide en em para escalar con la pantalla. */
+.org-tv-fila__linea > .org-numero-tarea {
+  font-size: 0.8em;
+}
+.org-celda-titulo {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
 }
 .org-celda-principal {
   font-weight: 600;

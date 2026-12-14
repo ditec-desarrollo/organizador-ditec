@@ -13,6 +13,7 @@ import Bloque from "../components/ui/Bloque";
 import { ChipEstadoProyecto, ChipPrioridad } from "../components/ui/Chips";
 import { Consulta, EstadoVacio } from "../components/ui/Estados";
 import ListaActividad from "../components/ui/ListaActividad";
+import NumeroTarea from "../components/ui/NumeroTarea";
 import { useDatos, useUsuario } from "../context/contextos";
 import { useConsulta } from "../hooks/useConsulta";
 import { sesionApi } from "../services/api";
@@ -37,7 +38,10 @@ export const ListaVencimientos = ({ tareas, vacio, claseFecha }) => {
         <li key={tarea.id_tarea}>
           <button type="button" className="org-lista__item org-lista__item--accion" onClick={() => abrirTarea(tarea.id_tarea)}>
             <span className="org-lista__cuerpo">
-              <span className="org-lista__texto">{tarea.titulo}</span>
+              <span className="org-lista__titulo">
+                <NumeroTarea id={tarea.id_tarea} soloTexto />
+                <span className="org-lista__texto">{tarea.titulo}</span>
+              </span>
               <span className="org-lista__meta">
                 {tarea.nombre_proyecto} · {nombresDeResponsables(tarea.responsables)} · <span className={claseFecha}>{textoVencimiento(tarea)}</span>
               </span>

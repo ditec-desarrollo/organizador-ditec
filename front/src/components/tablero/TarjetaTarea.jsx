@@ -4,6 +4,7 @@ import { clasePrioridad } from "../../utils/estados";
 import { alertaVencimiento, textoVencimiento } from "../../utils/fechas";
 import BarraAvance from "../ui/BarraAvance";
 import { ChipPrioridad } from "../ui/Chips";
+import NumeroTarea from "../ui/NumeroTarea";
 import ResponsablesTarea from "../ui/ResponsablesTarea";
 
 const CLASE_VENCIMIENTO = { vencida: "org-dato--alerta", proxima: "org-dato--aviso" };
@@ -22,10 +23,13 @@ const TarjetaTarea = ({ tarea, mostrarProyecto, onAbrir, arrastre, arrastrando =
       if (evento.key === "Enter") onAbrir(tarea.id_tarea);
     }}
     tabIndex={0}
-    aria-label={`Tarea: ${tarea.titulo}`}
+    aria-label={`Tarea #${tarea.id_tarea}: ${tarea.titulo}`}
   >
     <div>
-      <h4 className="org-tarjeta__titulo">{tarea.titulo}</h4>
+      <div className="org-tarjeta__encabezado">
+        <h4 className="org-tarjeta__titulo">{tarea.titulo}</h4>
+        <NumeroTarea id={tarea.id_tarea} />
+      </div>
       {mostrarProyecto && <p className="org-tarjeta__proyecto">{tarea.nombre_proyecto}</p>}
     </div>
 

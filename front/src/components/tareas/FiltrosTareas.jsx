@@ -37,7 +37,7 @@ const FiltrosTareas = ({ filtros, onChange, ocultar = [], integrantes, conMes = 
       <CampoTexto
         className="org-filtros__buscar org-filtros__siempre"
         etiqueta="Buscar"
-        placeholder="Nombre de la tarea o del proyecto"
+        placeholder="Nombre, proyecto o #número de tarea"
         valor={filtros.buscar}
         onChange={cambiar("buscar")}
         InputProps={{

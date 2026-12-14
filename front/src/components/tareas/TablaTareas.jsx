@@ -5,6 +5,7 @@ import { alertaVencimiento, mostrarFecha, textoVencimiento } from "../../utils/f
 import BarraAvance from "../ui/BarraAvance";
 import { ChipEstadoTarea, ChipPrioridad } from "../ui/Chips";
 import { EstadoVacio } from "../ui/Estados";
+import NumeroTarea from "../ui/NumeroTarea";
 import ResponsablesTarea from "../ui/ResponsablesTarea";
 
 const CLASE_VENCIMIENTO = { vencida: "org-vencida", proxima: "org-proxima" };
@@ -54,7 +55,10 @@ const TablaTareas = ({ tareas, mostrarProyecto = true, fecha = "vencimiento", va
               onKeyDown={(evento) => evento.key === "Enter" && abrirTarea(tarea.id_tarea)}
             >
               <TableCell sx={{ minWidth: 220 }}>
-                <span className="org-celda-principal">{tarea.titulo}</span>
+                <span className="org-celda-titulo">
+                  <NumeroTarea id={tarea.id_tarea} />
+                  <span className="org-celda-principal">{tarea.titulo}</span>
+                </span>
                 {mostrarProyecto && <span className="org-celda-secundaria">{tarea.nombre_proyecto}</span>}
               </TableCell>
               <TableCell>
